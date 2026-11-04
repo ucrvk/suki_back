@@ -11,7 +11,6 @@ import (
 
 func main() {
 	var cfg lib.Config
-	cfg.FCMCredentialFile = lib.DefaultFCMCredentialFile
 	flag.StringVar(&cfg.SupabaseURL, "url", lib.DefaultSupabaseURL, "Supabase REST base URL")
 	flag.StringVar(&cfg.SupabaseKey, "apikey", lib.DefaultSupabaseKey, "Supabase anon/public API key")
 	flag.StringVar(&cfg.OutputDir, "out", lib.DefaultOutputDir, "output directory for AVIF files")

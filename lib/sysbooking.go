@@ -17,14 +17,8 @@ import (
 )
 
 type sysbookingLoginRequest struct {
-	UserID         string  `json:"user_id"`
-	SBRefreshToken string  `json:"sb_refreshtoken"`
-	FCMToken       *string `json:"fcm_token,omitempty"`
-}
-
-type sysbookingNotificationUpdateRequest struct {
-	FCMToken     string `json:"fcm_token"`
-	Notification *bool  `json:"notification"`
+	UserID         string `json:"user_id"`
+	SBRefreshToken string `json:"sb_refreshtoken"`
 }
 
 type supabaseRefreshSession struct {
@@ -44,11 +38,10 @@ type supabaseRefreshSession struct {
 }
 
 type sysbookingSessionRecord struct {
+	NotificationEnabled bool
 	UserID              string
 	SBRefreshToken      string
 	SBToken             string
-	FCMToken            sql.NullString
-	NotificationEnabled bool
 	TokenValid          bool
 	Token               string
 	UpdatedAt           time.Time
@@ -99,7 +92,6 @@ func (a *App) handleSysbookingLogin(c *gin.Context) {
 		UserID:         userID,
 		SBRefreshToken: firstNonEmpty(strings.TrimSpace(session.RefreshToken), refreshToken),
 		SBToken:        strings.TrimSpace(session.AccessToken),
-		FCMToken:       optionalStringToNullString(req.FCMToken),
 		TokenValid:     true,
 		Token:          localToken,
 		UpdatedAt:      time.Now().UTC(),
@@ -109,58 +101,11 @@ func (a *App) handleSysbookingLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	log.Printf("[sysbooking.login] ok user_id=%s token=%s fcm=%t notification_enabled=%t", userID, shortLogValue(localToken, 12), record.FCMToken.Valid, record.NotificationEnabled)
+	log.Printf("[sysbooking.login] ok user_id=%s token=%s", userID, shortLogValue(localToken, 12))
 
 	c.JSON(http.StatusOK, gin.H{
 		"user_id": userID,
 		"token":   localToken,
-	})
-}
-
-func (a *App) handleSysbookingNotificationUpdate(c *gin.Context) {
-	log.Printf("[sysbooking.notification] request from=%s", c.ClientIP())
-	var req sysbookingNotificationUpdateRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		log.Printf("[sysbooking.notification] invalid json err=%v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json"})
-		return
-	}
-
-	session, err := a.requireSysbookingSession(c)
-	if err != nil {
-		return
-	}
-	userID := session.UserID
-
-	fcmToken := strings.TrimSpace(req.FCMToken)
-	if fcmToken == "" {
-		log.Printf("[sysbooking.notification] missing fcm_token user_id=%s", userID)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "missing fcm_token"})
-		return
-	}
-	if req.Notification == nil {
-		log.Printf("[sysbooking.notification] missing notification user_id=%s", userID)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "missing notification"})
-		return
-	}
-
-	log.Printf("[sysbooking.notification] update user_id=%s token=%s fcm=%s notification=%t", userID, shortLogValue(session.Token, 12), shortLogValue(fcmToken, 12), *req.Notification)
-	if err := a.updateSysbookingSessionNotificationByToken(session.Token, fcmToken, *req.Notification); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			log.Printf("[sysbooking.notification] session not found user_id=%s token=%s", userID, shortLogValue(session.Token, 12))
-			c.JSON(http.StatusNotFound, gin.H{"error": "sysbooking session not found"})
-			return
-		}
-		log.Printf("[sysbooking.notification] store failed user_id=%s err=%v", userID, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	log.Printf("[sysbooking.notification] ok user_id=%s notification=%t", userID, *req.Notification)
-
-	c.JSON(http.StatusOK, gin.H{
-		"user_id":              userID,
-		"fcm_token":            fcmToken,
-		"notification_enabled": *req.Notification,
 	})
 }
 
@@ -370,20 +315,19 @@ func generateLocalToken64() (string, error) {
 func (a *App) upsertSysbookingSession(record sysbookingSessionRecord) error {
 	start := time.Now()
 	_, err := a.db.Exec(
-		`INSERT INTO sysbooking_sessions (token, user_id, sb_refreshtoken, sb_token, fcm_token, token_valid, updated_at)
+		`INSERT INTO sysbooking_sessions (token, user_id, sb_refreshtoken, sb_token, notification_enabled, token_valid, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(token) DO UPDATE SET
 		   user_id=excluded.user_id,
 		   sb_refreshtoken=excluded.sb_refreshtoken,
 		   sb_token=excluded.sb_token,
-		   fcm_token=COALESCE(excluded.fcm_token, sysbooking_sessions.fcm_token),
 		   token_valid=excluded.token_valid,
 		   updated_at=excluded.updated_at`,
 		record.Token,
 		record.UserID,
 		record.SBRefreshToken,
 		record.SBToken,
-		record.FCMToken,
+		boolToInt(record.NotificationEnabled),
 		boolToInt(record.TokenValid),
 		record.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
@@ -391,42 +335,14 @@ func (a *App) upsertSysbookingSession(record sysbookingSessionRecord) error {
 		log.Printf("[db] upsert sysbooking_sessions user_id=%s token=%s err=%v", record.UserID, shortLogValue(record.Token, 12), err)
 		return err
 	}
-	log.Printf("[db] upsert sysbooking_sessions user_id=%s token=%s fcm=%t notification_enabled=%t token_valid=%t dur=%s", record.UserID, shortLogValue(record.Token, 12), record.FCMToken.Valid, record.NotificationEnabled, record.TokenValid, time.Since(start))
-	return nil
-}
-
-func (a *App) updateSysbookingSessionNotificationByToken(token, fcmToken string, enabled bool) error {
-	start := time.Now()
-	result, err := a.db.Exec(
-		`UPDATE sysbooking_sessions
-		 SET fcm_token = ?, notification_enabled = ?, updated_at = ?
-		 WHERE token = ?`,
-		strings.TrimSpace(fcmToken),
-		boolToInt(enabled),
-		time.Now().UTC().Format(time.RFC3339Nano),
-		strings.TrimSpace(token),
-	)
-	if err != nil {
-		log.Printf("[db] update sysbooking_sessions notification token=%s err=%v", shortLogValue(token, 12), err)
-		return err
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		log.Printf("[db] update sysbooking_sessions notification token=%s rows_affected err=%v", shortLogValue(token, 12), err)
-		return err
-	}
-	if rowsAffected == 0 {
-		log.Printf("[db] update sysbooking_sessions notification token=%s not found", shortLogValue(token, 12))
-		return sql.ErrNoRows
-	}
-	log.Printf("[db] update sysbooking_sessions notification token=%s fcm=%s enabled=%t dur=%s", shortLogValue(token, 12), shortLogValue(fcmToken, 12), enabled, time.Since(start))
+	log.Printf("[db] upsert sysbooking_sessions user_id=%s token=%s token_valid=%t dur=%s", record.UserID, shortLogValue(record.Token, 12), record.TokenValid, time.Since(start))
 	return nil
 }
 
 func (a *App) getLatestValidSysbookingSession(userID string) (sysbookingSessionRecord, error) {
 	start := time.Now()
 	row := a.db.QueryRow(
-		`SELECT user_id, sb_refreshtoken, sb_token, fcm_token, notification_enabled, token_valid, token, updated_at
+		`SELECT user_id, sb_refreshtoken, sb_token, notification_enabled, token_valid, token, updated_at
 		 FROM sysbooking_sessions
 		 WHERE user_id = ? AND token_valid = 1
 		 ORDER BY updated_at DESC, token DESC
@@ -437,7 +353,7 @@ func (a *App) getLatestValidSysbookingSession(userID string) (sysbookingSessionR
 	var updatedAt string
 	var notificationEnabled int
 	var tokenValid int
-	if err := row.Scan(&record.UserID, &record.SBRefreshToken, &record.SBToken, &record.FCMToken, &notificationEnabled, &tokenValid, &record.Token, &updatedAt); err != nil {
+	if err := row.Scan(&record.UserID, &record.SBRefreshToken, &record.SBToken, &notificationEnabled, &tokenValid, &record.Token, &updatedAt); err != nil {
 		log.Printf("[db] select sysbooking_sessions user_id=%s err=%v dur=%s", userID, err, time.Since(start))
 		return sysbookingSessionRecord{}, err
 	}
@@ -446,7 +362,7 @@ func (a *App) getLatestValidSysbookingSession(userID string) (sysbookingSessionR
 	if t, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
 		record.UpdatedAt = t
 	}
-	log.Printf("[db] select latest valid sysbooking_sessions user_id=%s token=%s token_valid=%t notification_enabled=%t fcm=%t dur=%s", userID, shortLogValue(record.Token, 12), record.TokenValid, record.NotificationEnabled, record.FCMToken.Valid, time.Since(start))
+	log.Printf("[db] select latest valid sysbooking_sessions user_id=%s token=%s token_valid=%t dur=%s", userID, shortLogValue(record.Token, 12), record.TokenValid, time.Since(start))
 	return record, nil
 }
 
@@ -520,15 +436,4 @@ func guestUsernameFromSession(session supabaseRefreshSession) string {
 		return email
 	}
 	return strings.TrimSpace(session.User.ID)
-}
-
-func optionalStringToNullString(value *string) sql.NullString {
-	if value == nil {
-		return sql.NullString{}
-	}
-	trimmed := strings.TrimSpace(*value)
-	if trimmed == "" {
-		return sql.NullString{}
-	}
-	return sql.NullString{String: trimmed, Valid: true}
 }

@@ -176,60 +176,7 @@ func isReversePicPath(path string) bool {
 	return strings.Contains(path, "/reverse-pic/") || strings.HasSuffix(path, "/reverse-pic")
 }
 
-func reversePicCORSMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := strings.TrimSpace(c.GetHeader("Origin"))
-		path := c.Request.URL.Path
-
-		if origin == "" {
-			c.Next()
-			return
-		}
-
-		if isReversePicPath(path) {
-			if !isReversePicOriginAllowed(origin) {
-				if c.Request.Method == http.MethodOptions {
-					c.AbortWithStatus(http.StatusForbidden)
-					return
-				}
-				c.Next()
-				return
-			}
-
-			h := c.Writer.Header()
-			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type, User-Agent, sukiApp-version, Accept, Range, Origin")
-			h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Type")
-			h.Set("Vary", "Origin")
-			if c.Request.Method == http.MethodOptions {
-				c.AbortWithStatus(http.StatusNoContent)
-				return
-			}
-			c.Next()
-			return
-		}
-
-		h := c.Writer.Header()
-		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "*")
-		h.Set("Access-Control-Expose-Headers", "*")
-		if c.Request.Method == http.MethodOptions {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-		c.Next()
-	}
-}
-
 func (a *App) handleReversePic(c *gin.Context) {
-	major, ok := parseReversePicMajorVersion(c.GetHeader("sukiApp-version"))
-	if !ok || major <= reversePicMinMajorVersion {
-		c.JSON(http.StatusForbidden, gin.H{"error": "invalid sukiApp-version"})
-		return
-	}
-
 	normalized, err := normalizeReversePicTarget(c.Param("target"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -284,7 +231,6 @@ func (a *App) handleReversePic(c *gin.Context) {
 var (
 	errReversePicBadTarget            = errors.New("invalid reverse pic target")
 	errReversePicUnsupportedMediaType = errors.New("unsupported remote image content-type")
-	reversePicMinMajorVersion         = 1
 )
 
 func (a *App) buildReversePic(normalized string) ([]byte, error) {
@@ -345,23 +291,6 @@ func (a *App) buildReversePic(normalized string) ([]byte, error) {
 		return nil, errors.New("avif encoding produced empty output")
 	}
 	return encoded, nil
-}
-
-func parseReversePicMajorVersion(raw string) (int, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0, false
-	}
-	major := 0
-	seenDigit := false
-	for _, r := range raw {
-		if r < '0' || r > '9' {
-			break
-		}
-		seenDigit = true
-		major = major*10 + int(r-'0')
-	}
-	return major, seenDigit
 }
 
 func isReversePicSupportedMediaType(mediaType string) bool {

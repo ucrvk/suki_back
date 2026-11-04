@@ -87,8 +87,7 @@ func (a *App) pollBookingEnabled() error {
 			log.Printf("[poll.booking] booking open detected cached_time_slots=%v", timeSlots)
 			if hasPrev && !prev {
 				if err := a.sendBookingOpenNotification(); err != nil {
-					log.Printf("[poll.booking] send booking open notification failed err=%v", err)
-					return err
+					log.Printf("[notification] booking open delivery failed")
 				}
 			}
 			if err := a.runAutoReservations(timeSlots); err != nil {

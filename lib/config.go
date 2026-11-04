@@ -17,7 +17,6 @@ const (
 	envQuality     = envPrefix + "QUALITY"
 	envSpeed       = envPrefix + "SPEED"
 	envUpdateNow   = envPrefix + "UPDATE_NOW"
-	envFCMProxy    = "FCM_PROXY"
 )
 
 func ApplyEnvOverrides(cfg *Config) {
@@ -51,9 +50,6 @@ func ApplyEnvOverrides(cfg *Config) {
 	}
 	if v, ok := readEnvBool(envUpdateNow); ok {
 		cfg.UpdateNow = v
-	}
-	if v := readEnv(envFCMProxy); v != "" {
-		cfg.FCMProxy = v
 	}
 }
 

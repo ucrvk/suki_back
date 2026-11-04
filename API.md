@@ -5,6 +5,8 @@
 ## 通用约定
 
 - 所有接口默认返回 JSON，图片接口除外。
+- 所有业务请求（包括图片、清单、排队和通知接口）必须带 `x-suki-app-version`，值为 `2.x` 版本，例如 `2.0.3` 或 `2.0.3+1`。缺失、不合法或其他主版本返回 `403`。
+- 浏览器 CORS `OPTIONS` 预检无需携带版本值，实际请求仍须校验。
 - 除 `/pic-proxy/*target` 外，CORS 为宽松策略。
 - 默认监听地址为 `:6988`。
 - 如果监听地址带路径前缀，例如 `:6988/api`，则所有路由会挂载到该前缀下。
@@ -105,14 +107,13 @@
 
 #### 请求头
 
-- `sukiApp-version` 只校验主版本号，要求主版本号大于 `1`
-- 会忽略 `-rc.1`、`-beta` 等后缀
+- `x-suki-app-version` 必须符合上述全局 `2.x` 版本规则，允许版本后缀，例如 `2.0.4-rc.1`。
 
 #### CORS 预检允许头
 
 - `Content-Type`
 - `User-Agent`
-- `sukiApp-version`
+- `x-suki-app-version`
 - `Accept`
 - `Range`
 - `Origin`
@@ -147,68 +148,6 @@
 
 ---
 
-### `POST /subscription`
-
-将指定设备 token 订阅到 `booking_open` topic。
-
-#### 请求体
-
-```json
-{
-  "token": "fcm_device_token"
-}
-```
-
-#### 响应示例
-
-```json
-{
-  "topic": "booking_open",
-  "success_count": 1,
-  "failure_count": 0,
-  "errors": []
-}
-```
-
-#### 状态码
-
-- `200 OK`
-- `400 Bad Request`
-- `502 Bad Gateway`
-
----
-
-### `DELETE /subscription`
-
-将指定设备 token 从 `booking_open` topic 退订。
-
-#### 请求体
-
-```json
-{
-  "token": "fcm_device_token"
-}
-```
-
-#### 响应示例
-
-```json
-{
-  "topic": "booking_open",
-  "success_count": 1,
-  "failure_count": 0,
-  "errors": []
-}
-```
-
-#### 状态码
-
-- `200 OK`
-- `400 Bad Request`
-- `502 Bad Gateway`
-
----
-
 ### `POST /sysbooking/login`
 
 使用 `sb_refreshtoken` 刷新会话，校验返回的 `user.id` 与请求中的 `user_id` 是否一致。
@@ -224,8 +163,7 @@
 ```json
 {
   "user_id": "052554e2-b3c9-40d9-a947-9c1da6f2a63d",
-  "sb_refreshtoken": "xxx",
-  "fcm_token": "optional_device_token"
+  "sb_refreshtoken": "xxx"
 }
 ```
 
@@ -233,7 +171,6 @@
 
 - `user_id`：用户 ID
 - `sb_refreshtoken`：刷新令牌
-- `fcm_token`：可选，设备的 FCM token
 
 #### 响应示例
 
@@ -489,40 +426,10 @@
 
 ### `PUT /sysbooking/notification`
 
-更新当前登录 token 对应会话的 FCM token 和通知开关。
+保留与发送渠道无关的服务端通知开关，不申请设备通知权限。
+请求头使用 `x-booking-token`，请求体为 `{"notification": true}`。
+不再需要设备 token。
 
-#### 请求头
-
-- `x-booking-token`：登录 token
-
-#### 请求体
-
-```json
-{
-  "fcm_token": "fcm_device_token",
-  "notification": true
-}
-```
-
-#### 字段说明
-
-- `fcm_token`：新的设备 FCM token
-- `notification`：是否开启通知
-- 默认值为 `false`
-
-#### 响应示例
-
-```json
-{
-  "user_id": "052554e2-b3c9-40d9-a947-9c1da6f2a63d",
-  "fcm_token": "fcm_device_token",
-  "notification_enabled": true
-}
-```
-
-#### 状态码
-
-- `200 OK`
-- `400 Bad Request`
-- `401 Unauthorized`
-- `500 Internal Server Error`
+成功返回 `{"user_id": "...", "notification_enabled": true}`。
+缺少或错误的布尔值返回 `400`，无效会话返回 `401`，保存失败返回 `500`。
+开关仅作用于当前会话。实际送达需要后端配置发送渠道；Server酱尚未接入。

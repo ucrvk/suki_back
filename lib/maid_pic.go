@@ -2,7 +2,6 @@ package lib
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
@@ -15,7 +14,6 @@ import (
 	"image/png"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,53 +21,47 @@ import (
 	"sync"
 	"time"
 
-	firebase "firebase.google.com/go/v4"
-	"firebase.google.com/go/v4/messaging"
 	"github.com/disintegration/imaging"
 	"github.com/gen2brain/avif"
 	"github.com/gin-gonic/gin"
 	"github.com/supabase-community/supabase-go"
 	_ "golang.org/x/image/webp"
-	"google.golang.org/api/option"
 	_ "modernc.org/sqlite"
 )
 
 const (
-	DefaultSupabaseURL       = "https://uzlzkjuijruqanetagxh.supabase.co"
-	DefaultSupabaseKey       = "sb_publishable_6_fvEEW8e1DNGvtVhXPzxw_h2i04w7b"
-	DefaultOutputDir         = "./data/images"
-	DefaultDBPath            = "./data/maid_pic.db"
-	DefaultFCMCredentialFile = "./data/fcm_token.json"
-	supabaseUserAgent        = "sukiApp_backend/nightly (contact:admin@wenwen12305.top)"
-	DefaultListenAddr        = ":6988"
-	DefaultQuality           = 85
-	DefaultSpeed             = 8
-	outputWidth              = 800
-	outputHeight             = 450
-	imageDownloadTimeout     = 180 * time.Second
-	outputFilePermission     = 0o644
-	defaultWorkers           = 8
-	supabaseTableName        = "suki_booking"
+	DefaultSupabaseURL   = "https://uzlzkjuijruqanetagxh.supabase.co"
+	DefaultSupabaseKey   = "sb_publishable_6_fvEEW8e1DNGvtVhXPzxw_h2i04w7b"
+	DefaultOutputDir     = "./data/images"
+	DefaultDBPath        = "./data/maid_pic.db"
+	supabaseUserAgent    = "sukiApp_backend/nightly (contact:admin@wenwen12305.top)"
+	DefaultListenAddr    = ":6988"
+	DefaultQuality       = 85
+	DefaultSpeed         = 8
+	outputWidth          = 800
+	outputHeight         = 450
+	imageDownloadTimeout = 180 * time.Second
+	outputFilePermission = 0o644
+	defaultWorkers       = 8
+	supabaseTableName    = "suki_booking"
 )
 
 type Config struct {
-	SupabaseURL       string
-	SupabaseKey       string
-	OutputDir         string
-	DBPath            string
-	ListenAddr        string
-	FCMCredentialFile string
-	FCMProxy          string
-	Quality           int
-	Speed             int
-	UpdateNow         bool
+	NotificationSender NotificationSender
+	SupabaseURL        string
+	SupabaseKey        string
+	OutputDir          string
+	DBPath             string
+	ListenAddr         string
+	Quality            int
+	Speed              int
+	UpdateNow          bool
 }
 
 type App struct {
 	cfg                    Config
 	db                     *sql.DB
 	supabase               *supabase.Client
-	fcmClient              *messaging.Client
 	imageClient            *http.Client
 	picProxyCache          *picProxyCache
 	bookingPollInitialized bool
@@ -147,32 +139,6 @@ func NewApp(cfg Config) (*App, error) {
 		return nil, err
 	}
 
-	ctx := context.Background()
-	fcmOptions := []option.ClientOption{option.WithCredentialsFile(cfg.FCMCredentialFile)}
-	if strings.TrimSpace(cfg.FCMProxy) != "" {
-		proxyURL, err := url.Parse(strings.TrimSpace(cfg.FCMProxy))
-		if err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("parse FCM proxy: %w", err)
-		}
-		proxyClient := &http.Client{
-			Transport: &http.Transport{
-				Proxy: http.ProxyURL(proxyURL),
-			},
-		}
-		fcmOptions = append(fcmOptions, option.WithHTTPClient(proxyClient))
-	}
-	firebaseApp, err := firebase.NewApp(ctx, nil, fcmOptions...)
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	fcmClient, err := firebaseApp.Messaging(ctx)
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-
 	picProxyCache, err := newPicProxyCache(DefaultPicProxyCacheDir)
 	if err != nil {
 		_ = db.Close()
@@ -189,7 +155,6 @@ func NewApp(cfg Config) (*App, error) {
 		cfg:             cfg,
 		db:              db,
 		supabase:        supa,
-		fcmClient:       fcmClient,
 		imageClient:     &http.Client{Timeout: imageDownloadTimeout},
 		picProxyCache:   picProxyCache,
 		reversePicCache: reversePicCache,
@@ -475,7 +440,6 @@ func initSchema(db *sql.DB) error {
 			user_id TEXT NOT NULL,
 			sb_refreshtoken TEXT NOT NULL,
 			sb_token TEXT NOT NULL,
-			fcm_token TEXT,
 			notification_enabled INTEGER NOT NULL DEFAULT 0 CHECK(notification_enabled IN (0, 1)),
 			token_valid INTEGER NOT NULL DEFAULT 1 CHECK(token_valid IN (0, 1)),
 			updated_at TEXT NOT NULL
@@ -503,84 +467,8 @@ func initSchema(db *sql.DB) error {
 			return err
 		}
 	}
-	if err := ensureSysbookingSessionsSchema(db); err != nil {
-		return err
-	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_sysbooking_sessions_user_valid_updated
 		ON sysbooking_sessions (user_id, token_valid, updated_at DESC, token DESC)`); err != nil {
-		return err
-	}
-	return nil
-}
-
-func ensureSysbookingSessionsSchema(db *sql.DB) error {
-	rows, err := db.Query(`PRAGMA table_info(sysbooking_sessions)`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	type columnInfo struct {
-		name string
-		pk   int
-	}
-	columns := make(map[string]columnInfo)
-	for rows.Next() {
-		var cid int
-		var name, ctype string
-		var notnull int
-		var dfltValue sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk); err != nil {
-			return err
-		}
-		columns[name] = columnInfo{name: name, pk: pk}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	if len(columns) == 0 {
-		return nil
-	}
-	if col, ok := columns["token"]; ok && col.pk > 0 {
-		return nil
-	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if _, err = tx.Exec(`ALTER TABLE sysbooking_sessions RENAME TO sysbooking_sessions_legacy`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`CREATE TABLE sysbooking_sessions (
-		token TEXT PRIMARY KEY,
-		user_id TEXT NOT NULL,
-		sb_refreshtoken TEXT NOT NULL,
-		sb_token TEXT NOT NULL,
-		fcm_token TEXT,
-		notification_enabled INTEGER NOT NULL DEFAULT 0 CHECK(notification_enabled IN (0, 1)),
-		token_valid INTEGER NOT NULL DEFAULT 1 CHECK(token_valid IN (0, 1)),
-		updated_at TEXT NOT NULL
-	)`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`INSERT INTO sysbooking_sessions (token, user_id, sb_refreshtoken, sb_token, fcm_token, notification_enabled, token_valid, updated_at)
-		SELECT token, user_id, sb_refreshtoken, sb_token, fcm_token, notification_enabled, token_valid, updated_at
-		FROM sysbooking_sessions_legacy`); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`DROP TABLE sysbooking_sessions_legacy`); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
 		return err
 	}
 	return nil

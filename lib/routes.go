@@ -2,7 +2,6 @@ package lib
 
 import (
 	"log"
-	"net/http"
 	"strings"
 	"time"
 
@@ -16,10 +15,16 @@ func (a *App) runServer() error {
 	}
 	routePrefix = strings.TrimSuffix(routePrefix, "/")
 
+	log.Printf("serving on %s%s", listenAddr, routePrefix)
+	return a.newRouter(routePrefix).Run(listenAddr)
+}
+
+func (a *App) newRouter(routePrefix string) *gin.Engine {
 	r := gin.New()
 	r.Use(requestLogMiddleware())
 	r.Use(gin.Recovery())
 	r.Use(appCORSMiddleware())
+	r.Use(appVersionMiddleware())
 
 	var router gin.IRoutes = r
 	if routePrefix != "" {
@@ -38,11 +43,8 @@ func (a *App) runServer() error {
 	router.GET("/images/:file", a.serveImage)
 	router.GET("/pic-proxy/*target", a.handlePicProxy)
 	router.GET("/reverse-pic/*target", a.handleReversePic)
-	router.POST("/subscription", a.handleSubscriptionAdd)
-	router.DELETE("/subscription", a.handleSubscriptionRemove)
 
-	log.Printf("serving on %s%s", listenAddr, routePrefix)
-	return r.Run(listenAddr)
+	return r
 }
 
 func requestLogMiddleware() gin.HandlerFunc {
@@ -52,68 +54,6 @@ func requestLogMiddleware() gin.HandlerFunc {
 		c.Next()
 		log.Printf("[http] <- %s %s status=%d dur=%s", c.Request.Method, firstNonEmpty(c.FullPath(), c.Request.URL.Path), c.Writer.Status(), time.Since(start))
 	}
-}
-
-type subscriptionRequest struct {
-	Token string `json:"token"`
-}
-
-func (a *App) handleSubscriptionAdd(c *gin.Context) {
-	a.handleSubscriptionMutation(c, true)
-}
-
-func (a *App) handleSubscriptionRemove(c *gin.Context) {
-	a.handleSubscriptionMutation(c, false)
-}
-
-func (a *App) handleSubscriptionMutation(c *gin.Context, add bool) {
-	var req subscriptionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json"})
-		return
-	}
-	token := strings.TrimSpace(req.Token)
-	if token == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "missing token"})
-		return
-	}
-	action := "unsubscribe"
-	if add {
-		action = "subscribe"
-	}
-	log.Printf("[subscription] %s request token=%s", action, shortLogValue(token, 12))
-
-	if add {
-		resp, err := a.subscribeFCMTopic(c.Request.Context(), token, fcmTopicBookingOpen)
-		if err != nil {
-			log.Printf("[subscription] %s failed token=%s err=%v", action, shortLogValue(token, 12), err)
-			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-			return
-		}
-		log.Printf("[subscription] %s ok token=%s success=%d failure=%d", action, shortLogValue(token, 12), resp.SuccessCount, resp.FailureCount)
-		c.JSON(http.StatusOK, gin.H{
-			"topic":         fcmTopicBookingOpen,
-			"success_count": resp.SuccessCount,
-			"failure_count": resp.FailureCount,
-			"errors":        resp.Errors,
-		})
-		return
-	}
-
-	resp, err := a.unsubscribeFCMTopic(c.Request.Context(), token, fcmTopicBookingOpen)
-	if err != nil {
-		log.Printf("[subscription] %s failed token=%s err=%v", action, shortLogValue(token, 12), err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-		return
-	}
-	log.Printf("[subscription] %s ok token=%s success=%d failure=%d", action, shortLogValue(token, 12), resp.SuccessCount, resp.FailureCount)
-
-	c.JSON(http.StatusOK, gin.H{
-		"topic":         fcmTopicBookingOpen,
-		"success_count": resp.SuccessCount,
-		"failure_count": resp.FailureCount,
-		"errors":        resp.Errors,
-	})
 }
 
 func splitListenTarget(raw string) (string, string) {

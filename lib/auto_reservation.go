@@ -94,10 +94,6 @@ func (a *App) attemptAutoReservation(maid Maid, timeSlotLabel string, booking sy
 		log.Printf("[auto_reservation] skip invalid token user_id=%s", booking.UserID)
 		return nil
 	}
-	if !sessionRecord.FCMToken.Valid || strings.TrimSpace(sessionRecord.FCMToken.String) == "" {
-		// No device token available for notifications. Continue the reservation flow.
-		log.Printf("[auto_reservation] no fcm token user_id=%s", booking.UserID)
-	}
 
 	client, session, valid, err := a.authenticatedSupabaseClient(sessionRecord)
 	if err != nil {
@@ -106,7 +102,7 @@ func (a *App) attemptAutoReservation(maid Maid, timeSlotLabel string, booking sy
 			return err
 		}
 		if sendErr := a.notifyBookingTokenInvalid(sessionRecord, maid, timeSlotLabel); sendErr != nil {
-			log.Printf("notify token invalid failed: user_id=%s err=%v", sessionRecord.UserID, sendErr)
+			log.Printf("[notification] booking token invalid delivery failed")
 		}
 		return nil
 	}
@@ -116,7 +112,7 @@ func (a *App) attemptAutoReservation(maid Maid, timeSlotLabel string, booking sy
 			return err
 		}
 		if sendErr := a.notifyBookingTokenInvalid(sessionRecord, maid, timeSlotLabel); sendErr != nil {
-			log.Printf("notify token invalid failed: user_id=%s err=%v", sessionRecord.UserID, sendErr)
+			log.Printf("[notification] booking token invalid delivery failed")
 		}
 		return nil
 	}
@@ -141,7 +137,7 @@ func (a *App) attemptAutoReservation(maid Maid, timeSlotLabel string, booking sy
 				return err
 			}
 			if sendErr := a.notifyBookingTokenInvalid(sessionRecord, maid, timeSlotLabel); sendErr != nil {
-				log.Printf("notify token invalid failed: user_id=%s err=%v", sessionRecord.UserID, sendErr)
+				log.Printf("[notification] booking token invalid delivery failed")
 			}
 		}
 		return fmt.Errorf("add_reservation failed: %s", rpcResult)
@@ -152,7 +148,7 @@ func (a *App) attemptAutoReservation(maid Maid, timeSlotLabel string, booking sy
 		return err
 	}
 	if sendErr := a.notifyBookingSuccess(sessionRecord, maid, timeSlotLabel); sendErr != nil {
-		log.Printf("notify booking success failed: user_id=%s err=%v", sessionRecord.UserID, sendErr)
+		log.Printf("[notification] booking success delivery failed")
 	}
 	if booking.Autoqueue {
 		if err := a.duplicateSysbookingBookingToTail(booking); err != nil {

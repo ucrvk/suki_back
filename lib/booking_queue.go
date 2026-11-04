@@ -366,7 +366,7 @@ func (a *App) requireSysbookingSession(c *gin.Context) (sysbookingSessionRecord,
 func (a *App) getSysbookingSessionByToken(token string) (sysbookingSessionRecord, error) {
 	start := time.Now()
 	row := a.db.QueryRow(
-		`SELECT user_id, sb_refreshtoken, sb_token, fcm_token, notification_enabled, token_valid, token, updated_at
+		`SELECT user_id, sb_refreshtoken, sb_token, notification_enabled, token_valid, token, updated_at
 		 FROM sysbooking_sessions WHERE token = ?`,
 		strings.TrimSpace(token),
 	)
@@ -374,7 +374,7 @@ func (a *App) getSysbookingSessionByToken(token string) (sysbookingSessionRecord
 	var updatedAt string
 	var notificationEnabled int
 	var tokenValid int
-	if err := row.Scan(&record.UserID, &record.SBRefreshToken, &record.SBToken, &record.FCMToken, &notificationEnabled, &tokenValid, &record.Token, &updatedAt); err != nil {
+	if err := row.Scan(&record.UserID, &record.SBRefreshToken, &record.SBToken, &notificationEnabled, &tokenValid, &record.Token, &updatedAt); err != nil {
 		log.Printf("[db] select sysbooking_sessions by token token=%s err=%v dur=%s", shortLogValue(token, 12), err, time.Since(start))
 		return sysbookingSessionRecord{}, err
 	}
@@ -383,7 +383,7 @@ func (a *App) getSysbookingSessionByToken(token string) (sysbookingSessionRecord
 	if t, err := time.Parse(time.RFC3339Nano, updatedAt); err == nil {
 		record.UpdatedAt = t
 	}
-	log.Printf("[db] select sysbooking_sessions by token token=%s user_id=%s token_valid=%t notification_enabled=%t fcm=%t dur=%s", shortLogValue(token, 12), record.UserID, record.TokenValid, record.NotificationEnabled, record.FCMToken.Valid, time.Since(start))
+	log.Printf("[db] select sysbooking_sessions by token token=%s user_id=%s token_valid=%t dur=%s", shortLogValue(token, 12), record.UserID, record.TokenValid, time.Since(start))
 	return record, nil
 }
 

@@ -53,7 +53,7 @@ func (a *App) runDailyRefreshTokenCheck() error {
 	}
 	log.Printf("[poll.refresh] loaded sessions count=%d", len(sessions))
 	for _, session := range sessions {
-		log.Printf("[poll.refresh] refresh session user_id=%s token_valid=%t notification_enabled=%t", session.UserID, session.TokenValid, session.NotificationEnabled)
+		log.Printf("[poll.refresh] refresh session user_id=%s token_valid=%t", session.UserID, session.TokenValid)
 		if err := a.refreshSysbookingSession(session); err != nil {
 			log.Printf("refresh session failed: user_id=%s err=%v", session.UserID, err)
 		}
@@ -65,7 +65,7 @@ func (a *App) runDailyRefreshTokenCheck() error {
 func (a *App) listLatestValidSysbookingSessions() ([]sysbookingSessionRecord, error) {
 	start := time.Now()
 	rows, err := a.db.Query(
-		`SELECT user_id, sb_refreshtoken, sb_token, fcm_token, notification_enabled, token_valid, token, updated_at
+		`SELECT user_id, sb_refreshtoken, sb_token, notification_enabled, token_valid, token, updated_at
 		 FROM sysbooking_sessions
 		 WHERE token_valid = 1
 		 ORDER BY user_id ASC, updated_at DESC, token DESC`,
@@ -83,7 +83,7 @@ func (a *App) listLatestValidSysbookingSessions() ([]sysbookingSessionRecord, er
 		var updatedAt string
 		var notificationEnabled int
 		var tokenValid int
-		if err := rows.Scan(&record.UserID, &record.SBRefreshToken, &record.SBToken, &record.FCMToken, &notificationEnabled, &tokenValid, &record.Token, &updatedAt); err != nil {
+		if err := rows.Scan(&record.UserID, &record.SBRefreshToken, &record.SBToken, &notificationEnabled, &tokenValid, &record.Token, &updatedAt); err != nil {
 			return nil, err
 		}
 		if _, seen := seenUsers[record.UserID]; seen {
@@ -113,8 +113,8 @@ func (a *App) refreshSysbookingSession(session sysbookingSessionRecord) error {
 		if err := a.setSysbookingSessionTokenValidByToken(session.Token, false); err != nil {
 			return err
 		}
-		if err := a.notifySysbookingSessionRefreshInvalid(session, err.Error()); err != nil {
-			log.Printf("notify refresh invalid failed: user_id=%s err=%v", session.UserID, err)
+		if sendErr := a.notifySysbookingSessionRefreshInvalid(session); sendErr != nil {
+			log.Printf("[notification] session invalid delivery failed")
 		}
 		return nil
 	}
@@ -123,8 +123,8 @@ func (a *App) refreshSysbookingSession(session sysbookingSessionRecord) error {
 		if err := a.setSysbookingSessionTokenValidByToken(session.Token, false); err != nil {
 			return err
 		}
-		if err := a.notifySysbookingSessionRefreshInvalid(session, "access token remains invalid after refresh"); err != nil {
-			log.Printf("notify refresh invalid failed: user_id=%s err=%v", session.UserID, err)
+		if sendErr := a.notifySysbookingSessionRefreshInvalid(session); sendErr != nil {
+			log.Printf("[notification] session invalid delivery failed")
 		}
 		return nil
 	}

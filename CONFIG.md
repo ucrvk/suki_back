@@ -14,8 +14,6 @@ Use the `MAIDPIC_` prefix for all deployment settings:
 - `MAIDPIC_QUALITY`
 - `MAIDPIC_SPEED`
 - `MAIDPIC_UPDATE_NOW`
-- `data/fcm_token.json` is the fixed Firebase service account file path.
-- `FCM_PROXY` optionally sets the HTTP proxy used only by Firebase Admin SDK.
 
 ## Legacy compatibility
 
@@ -42,3 +40,27 @@ For backward compatibility, the app also accepts:
 - `MAIDPIC_DB_PATH=./data/maid_pic.db`
 - `MAIDPIC_OUTPUT_DIR=./data/pic`
 - `MAIDPIC_LISTEN_ADDR=:6988`
+
+## Server-side notifications
+
+Business events are independent of the delivery provider. `Config.NotificationSender`
+accepts an implementation of `NotificationSender.Send(context.Context, Notification)`.
+The notification carries an event type and either a user ID or a topic, plus its title,
+body and event data. The sender resolves channel credentials and topic subscriptions.
+Senders must honor context cancellation; delivery has a 10-second deadline.
+
+The retained events are `booking_open`, `booking_success`, `booking_token_invalid`
+and `session_refresh_invalid`. Individual session preferences remain in
+`notification_enabled`; personal notifications are disabled by default. Failed
+notification delivery does not fail a successful booking or prevent requeueing.
+
+No sender is configured by default: events are skipped with a log entry, not sent or
+queued for retry. ServerChan is planned but is not implemented or enabled yet.
+No device notification permission, device token or Firebase credential is required.
+
+## Database initialization
+
+Startup creates missing tables and indexes using the current schema. Database
+replacement is managed separately; the application does not migrate, rebuild or
+copy data from older schemas. Use a new database or prepare the current schema
+before starting this version.
