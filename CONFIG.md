@@ -37,12 +37,20 @@ For backward compatibility, the app also accepts:
 
 ## Chromium WebP compatibility (temporary)
 
-When `MAIDPIC_CHROME_WEBP=1` (or `-chrome-webp`) is enabled, image responses to
-Chrome/Edge/Opera User-Agents are served as lazily generated WebP with
-`Content-Type: image/webp`, while the URL and on-disk `.avif` source stay
-unchanged. Firefox and non-browser clients keep receiving AVIF. All image
-responses include `Vary: User-Agent`. WebP variants are cached next to the AVIF
-source with a `.webp` suffix and regenerated when the AVIF source is newer.
+Manifest images (`/images/:file`) are generated in both AVIF and WebP from the
+same source image, sharing one hash derived from the source bytes. The daily
+sync poller re-downloads every source; when the source hash is unchanged,
+encoding is skipped. The `.webp` variant lives next to the `.avif` file with
+the same base name.
+
+When `MAIDPIC_CHROME_WEBP=1` (or `-chrome-webp`) is enabled, requests for
+`.avif` from Chrome/Edge/Opera User-Agents are served the WebP variant with
+`Content-Type: image/webp`. Firefox and non-browser clients keep receiving
+AVIF. Clients may request `.webp` explicitly to always get WebP. Responses
+include `Vary: User-Agent`. Cache-Control is `immutable` only when the served
+format matches the requested suffix; otherwise it is `public, max-age=86400`.
+Legacy URLs whose WebP variant is missing are generated on demand from the
+existing AVIF.
 
 ## Suggested defaults
 

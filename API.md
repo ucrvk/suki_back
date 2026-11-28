@@ -8,7 +8,8 @@
 - 除 `/pic-proxy/*target` 外，CORS 为宽松策略。
 - 默认监听地址为 `:6988`。
 - 如果监听地址带路径前缀，例如 `:6988/api`，则所有路由会挂载到该前缀下。
-- 临时兼容开关：当 `MAIDPIC_CHROME_WEBP=1` 或 `-chrome-webp` 开启时，图片接口对 Chrome/Edge/Opera 的 User-Agent 返回 WebP 字节与 `Content-Type: image/webp`（URL 与磁盘源文件仍为 `.avif`）；Firefox 与非浏览器客户端仍返回 AVIF。所有图片响应带 `Vary: User-Agent`，WebP 变体的 `Cache-Control` 为 `public, max-age=86400`。
+- `/images/:file` 支持 `.avif` 与 `.webp` 后缀，两者使用同一个 hash 文件名。缓存策略：请求后缀与实际返回格式一致时为 `immutable`；不一致（协商转换或回退）时为 `public, max-age=86400`（1 天）。
+- 临时兼容开关：当 `MAIDPIC_CHROME_WEBP=1` 或 `-chrome-webp` 开启时，请求 `.avif` 的 Chrome/Edge/Opera 客户端会收到 WebP 字节（`Content-Type: image/webp`，响应按 1 天缓存）；Firefox 与非浏览器客户端仍收到 AVIF。显式请求 `.webp` 的客户端始终收到 WebP。所有图片响应带 `Vary: User-Agent`。
 
 ## 接口列表
 
@@ -33,16 +34,22 @@
 
 ### `GET /images/:file`
 
-返回本地缓存的 AVIF 图片文件。
+返回本地缓存的图片文件。同一张图同时存在 `.avif` 与 `.webp` 两个变体，共享同一个原图 hash 文件名。
 
 #### 路径参数
 
-- `file`：文件名，必须以 `.avif` 结尾。
+- `file`：文件名，必须以 `.avif` 或 `.webp` 结尾。
 
 #### 说明
 
-- 响应头包含长缓存策略：
-  - `Cache-Control: public, max-age=31536000, s-maxage=31536000, immutable`
+- 文件 hash 由**源图字节**计算，与原图一一对应；源站图片变化后才会换 hash、换新 URL。
+- 图片由每日定时任务从源站重新拉取；源图未变时跳过编码。两种格式在同步时一次性生成。
+- 缓存策略取决于「请求后缀」与「实际返回格式」是否一致：
+  - 一致：`Cache-Control: public, max-age=31536000, s-maxage=31536000, immutable`
+  - 不一致（UA 协商转换或变体缺失回退）：`Cache-Control: public, max-age=86400`
+- 当 `MAIDPIC_CHROME_WEBP` 开启且请求 `.avif` 时，Chromium 系 UA 会收到 WebP（属于不一致，1 天缓存）；Firefox 与原生客户端收到 AVIF。
+- 若旧 hash 的 URL 没有预生成 WebP，会从现存 AVIF 现场生成后再返回。
+- 所有图片响应带 `Vary: User-Agent`。
 
 #### 状态码
 

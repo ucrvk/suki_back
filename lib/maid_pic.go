@@ -12,6 +12,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/disintegration/imaging"
 	"github.com/gen2brain/avif"
+	"github.com/gen2brain/webp"
 	"github.com/gin-gonic/gin"
 	"github.com/supabase-community/supabase-go"
 	_ "golang.org/x/image/webp"
@@ -44,6 +46,12 @@ const (
 	outputFilePermission = 0o644
 	defaultWorkers       = 8
 	supabaseTableName    = "suki_booking"
+
+	// Cache-Control policies for /images/:file.
+	// A response is immutable only when the requested format matches the
+	// format actually served; negotiated/fallback responses get a short TTL.
+	immutableCacheControl = "public, max-age=31536000, s-maxage=31536000, immutable"
+	shortTTLCacheControl  = "public, max-age=86400"
 )
 
 type Config struct {
@@ -222,6 +230,9 @@ func (a *App) SyncMaidImages() error {
 		return errors.New("no booking rows returned")
 	}
 
+	// Always re-download every maid from the source. The source hash decides
+	// whether encoding is needed (processMaid skips when both variants exist),
+	// so a changed image at the same URL is still picked up on the next tick.
 	pending := make([]Maid, 0, len(rows[0].Maids))
 	for _, maid := range rows[0].Maids {
 		if strings.TrimSpace(maid.VRCID) == "" {
@@ -230,14 +241,6 @@ func (a *App) SyncMaidImages() error {
 		}
 		if strings.TrimSpace(maid.Image) == "" {
 			log.Printf("skip maid without image: vrcid=%s name=%q", maid.VRCID, maid.Name)
-			continue
-		}
-
-		record, err := a.getMaidRecord(maid.VRCID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err == nil && record.ImageURL == maid.Image {
 			continue
 		}
 		pending = append(pending, maid)
@@ -353,7 +356,40 @@ func (a *App) processMaid(maid Maid) (MaidRecord, error) {
 		return MaidRecord{}, fmt.Errorf("download status %s", resp.Status)
 	}
 
-	img, _, err := image.Decode(resp.Body)
+	// Hash the source image bytes (not the encoded AVIF) so that both format
+	// variants share one stable hash and the URL only changes when the source
+	// actually changes.
+	source, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return MaidRecord{}, err
+	}
+	if len(source) == 0 {
+		return MaidRecord{}, errors.New("empty source image")
+	}
+	hash := sha1.Sum(source)
+	shortHash := hex.EncodeToString(hash[:])[:8]
+	baseName := fmt.Sprintf("%s-%s", sanitizeFileComponent(maid.VRCID), shortHash)
+	avifName := baseName + ".avif"
+	webpName := baseName + ".webp"
+	avifPath := filepath.Join(a.cfg.OutputDir, avifName)
+	webpPath := filepath.Join(a.cfg.OutputDir, webpName)
+
+	record := MaidRecord{
+		MaidID:     maid.ID,
+		VRCID:      maid.VRCID,
+		Name:       maid.Name,
+		ImageURL:   maid.Image,
+		ImageHash:  shortHash,
+		OutputFile: avifName,
+		UpdatedAt:  time.Now().UTC(),
+	}
+
+	// Both variants already exist for this source: nothing to encode.
+	if nonEmptyRegularFile(avifPath) && nonEmptyRegularFile(webpPath) {
+		return record, nil
+	}
+
+	img, _, err := image.Decode(bytes.NewReader(source))
 	if err != nil {
 		return MaidRecord{}, err
 	}
@@ -361,33 +397,72 @@ func (a *App) processMaid(maid Maid) (MaidRecord, error) {
 	processed := imaging.Fill(img, outputWidth, outputHeight, imaging.Center, imaging.Lanczos)
 	encodeInput := forceOpaqueRGBA(processed)
 
-	encoded, err := encodeAVIF(encodeInput, a.cfg.Quality, a.cfg.Speed)
-	if err != nil {
-		return MaidRecord{}, err
-	}
-	if len(encoded) == 0 {
-		return MaidRecord{}, errors.New("avif encoding produced empty output")
-	}
-
-	hash := sha1.Sum(encoded)
-	shortHash := hex.EncodeToString(hash[:])[:8]
-	baseName := fmt.Sprintf("%s-%s", sanitizeFileComponent(maid.VRCID), shortHash)
-	fileName := baseName + ".avif"
-	outPath := filepath.Join(a.cfg.OutputDir, fileName)
-
-	if err := writeFileAtomic(outPath, encoded, outputFilePermission); err != nil {
-		return MaidRecord{}, err
+	// AVIF is the primary format and drives success/failure of the sync.
+	if !nonEmptyRegularFile(avifPath) {
+		encodedAVIF, err := encodeAVIF(encodeInput, a.cfg.Quality, a.cfg.Speed)
+		if err != nil {
+			return MaidRecord{}, err
+		}
+		if len(encodedAVIF) == 0 {
+			return MaidRecord{}, errors.New("avif encoding produced empty output")
+		}
+		if err := writeFileAtomic(avifPath, encodedAVIF, outputFilePermission); err != nil {
+			return MaidRecord{}, err
+		}
 	}
 
-	return MaidRecord{
-		MaidID:     maid.ID,
-		VRCID:      maid.VRCID,
-		Name:       maid.Name,
-		ImageURL:   maid.Image,
-		ImageHash:  shortHash,
-		OutputFile: fileName,
-		UpdatedAt:  time.Now().UTC(),
-	}, nil
+	// WebP is best-effort: a failure must not break the AVIF sync.
+	if !nonEmptyRegularFile(webpPath) {
+		encodedWebP, err := encodeManifestWebP(encodeInput, a.cfg.Quality)
+		if err != nil {
+			log.Printf("[webp] encode failed for %s: %v", baseName, err)
+		} else if err := writeFileAtomic(webpPath, encodedWebP, outputFilePermission); err != nil {
+			log.Printf("[webp] write failed for %s: %v", baseName, err)
+		}
+	}
+
+	return record, nil
+}
+
+// encodeManifestWebP encodes the already-filled image into WebP. It is kept
+// separate from the AVIF path so quality settings can be tuned independently.
+func encodeManifestWebP(img image.Image, quality int) ([]byte, error) {
+	if quality <= 0 {
+		quality = webp.DefaultQuality
+	}
+	var buf bytes.Buffer
+	if err := webp.Encode(&buf, img, webp.Options{
+		Quality: quality,
+		Method:  webp.DefaultMethod,
+	}); err != nil {
+		return nil, err
+	}
+	if buf.Len() == 0 {
+		return nil, errors.New("webp encoding produced empty output")
+	}
+	return buf.Bytes(), nil
+}
+
+func nonEmptyRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+// manifestWebPAvailable reports whether a WebP variant can be served for the
+// given AVIF. It creates the variant lazily when missing, which also covers
+// legacy cached URLs that predate the dual-format sync.
+func (a *App) manifestWebPAvailable(avifPath, webpPath string) bool {
+	if nonEmptyRegularFile(webpPath) {
+		return true
+	}
+	if !nonEmptyRegularFile(avifPath) {
+		return false
+	}
+	if _, err := ensureWebPVariant(avifPath, a.cfg.Quality); err != nil {
+		log.Printf("[webp] on-demand variant failed for %s: %v", avifPath, err)
+		return false
+	}
+	return nonEmptyRegularFile(webpPath)
 }
 
 func encodeAVIF(img image.Image, quality int, speed int) ([]byte, error) {
@@ -600,16 +675,70 @@ func (a *App) serveManifest(c *gin.Context) {
 
 func (a *App) serveImage(c *gin.Context) {
 	name := filepath.Base(c.Param("file"))
-	if !strings.HasSuffix(strings.ToLower(name), ".avif") {
+	ext := strings.ToLower(filepath.Ext(name))
+	if ext != ".avif" && ext != ".webp" {
 		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
-	path := filepath.Join(a.cfg.OutputDir, name)
-	if a.serveImageVariant(c, path) {
+
+	ensureVary(c.Writer.Header(), "User-Agent")
+
+	requested := ext[1:] // "avif" or "webp"
+	avifName := strings.TrimSuffix(name, ext) + ".avif"
+	webpName := strings.TrimSuffix(name, ext) + ".webp"
+	avifPath := filepath.Join(a.cfg.OutputDir, avifName)
+	webpPath := filepath.Join(a.cfg.OutputDir, webpName)
+
+	avifOK := nonEmptyRegularFile(avifPath)
+	// Decide whether a WebP variant is needed. For .avif requests that will be
+	// served as AVIF, skip the (potentially expensive) on-demand generation.
+	wantWebP := requested == "webp" ||
+		(a.cfg.ChromeWebP && isChromiumUA(c.Request.UserAgent())) ||
+		!avifOK
+	var webpOK bool
+	if wantWebP {
+		// A legacy URL (old hash) has no pre-generated WebP. Generate it on
+		// demand from the existing AVIF so those clients are not stuck with
+		// broken images.
+		webpOK = a.manifestWebPAvailable(avifPath, webpPath)
+	}
+
+	// Decide which file to actually serve. The Chromium UA fallback is kept
+	// for legacy clients that still request .avif URLs.
+	actual := requested
+	var servePath string
+	switch requested {
+	case "webp":
+		if webpOK {
+			servePath = webpPath
+		} else if avifOK {
+			actual = "avif"
+			servePath = avifPath
+		}
+	case "avif":
+		if wantWebP && webpOK {
+			actual = "webp"
+			servePath = webpPath
+		} else if avifOK {
+			servePath = avifPath
+		} else if webpOK {
+			actual = "webp"
+			servePath = webpPath
+		}
+	}
+	if servePath == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "image not found"})
 		return
 	}
-	c.Header("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable")
-	c.File(path)
+
+	// Only a response matching the requested format may be cached immutably.
+	if actual == requested {
+		c.Header("Cache-Control", immutableCacheControl)
+	} else {
+		c.Header("Cache-Control", shortTTLCacheControl)
+	}
+	c.Header("Content-Type", "image/"+actual)
+	c.File(servePath)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
