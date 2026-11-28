@@ -193,9 +193,9 @@ func appCORSMiddleware() gin.HandlerFunc {
 			h := c.Writer.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type, User-Agent, x-suki-app-version, Accept, Range, Origin")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, User-Agent, Accept, Range, Origin")
 			h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Type")
-			h.Set("Vary", "Origin")
+			h.Set("Vary", "Origin, User-Agent")
 			if c.Request.Method == http.MethodOptions {
 				c.AbortWithStatus(http.StatusNoContent)
 				return
@@ -229,7 +229,7 @@ func (a *App) handlePicProxy(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	} else if ok {
-		servePicProxyFile(c, path)
+		a.servePicProxyFile(c, path)
 		return
 	}
 
@@ -263,7 +263,7 @@ func (a *App) handlePicProxy(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "pic proxy cache path missing"})
 		return
 	}
-	servePicProxyFile(c, path)
+	a.servePicProxyFile(c, path)
 }
 
 func (a *App) buildPicProxy(normalized string) ([]byte, error) {
@@ -363,7 +363,10 @@ func scaleToMaxEdge(width, height, maxEdge int) (int, int) {
 	return newWidth, newHeight
 }
 
-func servePicProxyFile(c *gin.Context, path string) {
+func (a *App) servePicProxyFile(c *gin.Context, path string) {
+	if a.serveImageVariant(c, path) {
+		return
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "cache miss"})

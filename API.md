@@ -5,11 +5,10 @@
 ## 通用约定
 
 - 所有接口默认返回 JSON，图片接口除外。
-- 所有业务请求（包括图片、清单、排队和通知接口）必须带 `x-suki-app-version`，值为 `2.x` 版本，例如 `2.0.3` 或 `2.0.3+1`。缺失、不合法或其他主版本返回 `403`。
-- 浏览器 CORS `OPTIONS` 预检无需携带版本值，实际请求仍须校验。
 - 除 `/pic-proxy/*target` 外，CORS 为宽松策略。
 - 默认监听地址为 `:6988`。
 - 如果监听地址带路径前缀，例如 `:6988/api`，则所有路由会挂载到该前缀下。
+- 临时兼容开关：当 `MAIDPIC_CHROME_WEBP=1` 或 `-chrome-webp` 开启时，图片接口对 Chrome/Edge/Opera 的 User-Agent 返回 WebP 字节与 `Content-Type: image/webp`（URL 与磁盘源文件仍为 `.avif`）；Firefox 与非浏览器客户端仍返回 AVIF。所有图片响应带 `Vary: User-Agent`，WebP 变体的 `Cache-Control` 为 `public, max-age=86400`。
 
 ## 接口列表
 
@@ -105,15 +104,10 @@
 - `target`：完整的 `https://...` 远程图片地址
 - 目标地址通过 wildcard 接收，建议在包含 `?`、`#` 等字符时进行 URL 编码
 
-#### 请求头
-
-- `x-suki-app-version` 必须符合上述全局 `2.x` 版本规则，允许版本后缀，例如 `2.0.4-rc.1`。
-
 #### CORS 预检允许头
 
 - `Content-Type`
 - `User-Agent`
-- `x-suki-app-version`
 - `Accept`
 - `Range`
 - `Origin`

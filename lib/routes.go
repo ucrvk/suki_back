@@ -24,7 +24,6 @@ func (a *App) newRouter(routePrefix string) *gin.Engine {
 	r.Use(requestLogMiddleware())
 	r.Use(gin.Recovery())
 	r.Use(appCORSMiddleware())
-	r.Use(appVersionMiddleware())
 
 	var router gin.IRoutes = r
 	if routePrefix != "" {

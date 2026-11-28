@@ -188,7 +188,7 @@ func (a *App) handleReversePic(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	} else if ok {
-		serveReversePicFile(c, path)
+		a.serveReversePicFile(c, path)
 		return
 	}
 
@@ -225,7 +225,7 @@ func (a *App) handleReversePic(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "reverse pic cache path missing"})
 		return
 	}
-	serveReversePicFile(c, path)
+	a.serveReversePicFile(c, path)
 }
 
 var (
@@ -322,7 +322,10 @@ func scaledDimensions(width, height, maxEdge int) (int, int) {
 	return newWidth, newHeight
 }
 
-func serveReversePicFile(c *gin.Context, path string) {
+func (a *App) serveReversePicFile(c *gin.Context, path string) {
+	if a.serveImageVariant(c, path) {
+		return
+	}
 	if info, err := os.Stat(path); err == nil {
 		c.Header("Content-Type", "image/avif")
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")

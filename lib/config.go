@@ -17,6 +17,7 @@ const (
 	envQuality     = envPrefix + "QUALITY"
 	envSpeed       = envPrefix + "SPEED"
 	envUpdateNow   = envPrefix + "UPDATE_NOW"
+	envChromeWebP  = envPrefix + "CHROME_WEBP"
 )
 
 func ApplyEnvOverrides(cfg *Config) {
@@ -50,6 +51,9 @@ func ApplyEnvOverrides(cfg *Config) {
 	}
 	if v, ok := readEnvBool(envUpdateNow); ok {
 		cfg.UpdateNow = v
+	}
+	if v, ok := readEnvBool(envChromeWebP); ok {
+		cfg.ChromeWebP = v
 	}
 }
 

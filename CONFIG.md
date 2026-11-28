@@ -14,6 +14,7 @@ Use the `MAIDPIC_` prefix for all deployment settings:
 - `MAIDPIC_QUALITY`
 - `MAIDPIC_SPEED`
 - `MAIDPIC_UPDATE_NOW`
+- `MAIDPIC_CHROME_WEBP`
 
 ## Legacy compatibility
 
@@ -32,6 +33,16 @@ For backward compatibility, the app also accepts:
 - `-quality` -> AVIF quality
 - `-speed` -> AVIF speed
 - `-u` -> run one maid image sync on startup
+- `-chrome-webp` -> serve WebP to Chromium browsers while keeping `.avif` URLs
+
+## Chromium WebP compatibility (temporary)
+
+When `MAIDPIC_CHROME_WEBP=1` (or `-chrome-webp`) is enabled, image responses to
+Chrome/Edge/Opera User-Agents are served as lazily generated WebP with
+`Content-Type: image/webp`, while the URL and on-disk `.avif` source stay
+unchanged. Firefox and non-browser clients keep receiving AVIF. All image
+responses include `Vary: User-Agent`. WebP variants are cached next to the AVIF
+source with a `.webp` suffix and regenerated when the AVIF source is newer.
 
 ## Suggested defaults
 

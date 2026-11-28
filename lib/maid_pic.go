@@ -56,6 +56,7 @@ type Config struct {
 	Quality            int
 	Speed              int
 	UpdateNow          bool
+	ChromeWebP         bool
 }
 
 type App struct {
@@ -603,8 +604,12 @@ func (a *App) serveImage(c *gin.Context) {
 		c.AbortWithStatus(http.StatusBadRequest)
 		return
 	}
+	path := filepath.Join(a.cfg.OutputDir, name)
+	if a.serveImageVariant(c, path) {
+		return
+	}
 	c.Header("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable")
-	c.File(filepath.Join(a.cfg.OutputDir, name))
+	c.File(path)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

@@ -19,6 +19,7 @@ func main() {
 	flag.BoolVar(&cfg.UpdateNow, "u", false, "run one maid image sync on startup")
 	flag.IntVar(&cfg.Quality, "quality", lib.DefaultQuality, "AVIF quality 0-100")
 	flag.IntVar(&cfg.Speed, "speed", lib.DefaultSpeed, "AVIF speed 0-10")
+	flag.BoolVar(&cfg.ChromeWebP, "chrome-webp", false, "serve WebP to Chromium browsers while keeping .avif URLs")
 	flag.Parse()
 
 	lib.ApplyEnvOverrides(&cfg)
